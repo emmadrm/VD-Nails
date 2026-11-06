@@ -257,6 +257,54 @@ const sendBrevoSms = async (phone, content) => {
   return false;
 };
 
+const sendTelegramAppointmentNotification = async (appointment) => {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const chatIds = (process.env.TELEGRAM_CHAT_ID || '')
+    .split(',')
+    .map(chatId => chatId.trim())
+    .filter(Boolean);
+
+  if (!botToken || chatIds.length === 0) {
+    console.error('Telegram appointment notification was not sent: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is missing.');
+    return;
+  }
+
+  const formattedDate = appointment.appointment_date.split('-').reverse().join('/');
+  const message = [
+    '🔔 Νέο ραντεβού',
+    `Πελάτης: ${appointment.client_name}`,
+    `Υπηρεσία: ${appointment.service_name}`,
+    `Ημερομηνία: ${formattedDate}`,
+    `Ώρα: ${String(appointment.appointment_time).slice(0, 5)}`,
+    `Τηλέφωνο: ${appointment.client_phone || '—'}`
+  ].join('\n');
+
+  for (const chatId of chatIds) {
+    try {
+      const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: message }),
+        signal: AbortSignal.timeout(8000)
+      });
+
+      if (!response.ok) {
+        const responseBody = await response.json().catch(() => null);
+        console.error(
+          `Telegram appointment notification failed with status ${response.status}: ${responseBody?.description || response.statusText}.`
+        );
+      }
+    } catch (err) {
+      const cause = err.cause;
+      const details = [cause?.code, cause?.message].filter(Boolean).join(': ');
+      console.error(
+        'Telegram appointment notification request failed:',
+        details ? `${err.message} (${details})` : err.message
+      );
+    }
+  }
+};
+
 const sendBrevoEmail = async (toEmail, subject, htmlContent) => {
   const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.SENDER_EMAIL;
   if (!senderEmail) {
@@ -808,6 +856,16 @@ const createAppointment = async (data, { isAdmin = false, paidIntent = null } = 
     const result = await lock.client.query(query, values);
     await lock.release();
     lock = null;
+
+    if (client_name !== BLOCKED_CLIENT_NAME && !isAdmin) {
+      void sendTelegramAppointmentNotification({
+        client_name,
+        client_phone,
+        service_name,
+        appointment_date,
+        appointment_time
+      });
+    }
 
     if (client_name !== BLOCKED_CLIENT_NAME && confirmationSmsEnabled) {
       const formattedDateForSms = appointment_date.split('-').reverse().join('/');
