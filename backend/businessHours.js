@@ -3,7 +3,7 @@
 // ΠΡΟΣΟΧΗ: το ίδιο ωράριο υπάρχει και στο frontend/src/businessHours.js — άλλαξέ τα μαζί.
 const WEEKLY_HOURS = {
   0: null,
-  1: { open_time: '11:00', close_time: '18:00' },
+  1: { open_time: '11:00', close_time: '19:00' },
   2: { open_time: '09:00', close_time: '21:00' },
   3: { open_time: '09:00', close_time: '18:00' },
   4: { open_time: '09:00', close_time: '18:00' },

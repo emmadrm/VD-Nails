@@ -125,6 +125,14 @@ const initDatabase = async () => {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await pool.query(`
+      UPDATE business_hours
+      SET close_time = '19:00'
+      WHERE date >= CURRENT_DATE
+        AND EXTRACT(ISODOW FROM date) = 1
+        AND open_time = '11:00'
+        AND close_time = '18:00';
+    `);
 
     // 6. ΠΙΝΑΚΑΣ: Χρήστες
     await pool.query(`
