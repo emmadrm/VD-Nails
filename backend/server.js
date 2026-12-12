@@ -869,7 +869,15 @@ const createAppointment = async (data, { isAdmin = false, paidIntent = null } = 
 
     if (client_name !== BLOCKED_CLIENT_NAME && confirmationSmsEnabled) {
       const formattedDateForSms = appointment_date.split('-').reverse().join('/');
-      const smsContent = `Το ραντεβού σας για τις ${formattedDateForSms} στις ${String(appointment_time).slice(0, 5)} έχει επιβεβαιωθεί. Σε περιμένω!`;
+      const smsContent = `ΕΠΙΒΕΒΑΙΩΣΗ ΡΑΝΤΕΒΟΥ
+
+        ΗΜΕΡΟΜΗΝΙΑ: ${formattedDateForSms}
+        ΩΡΑ: ${String(appointment_time).slice(0, 5)}
+
+        VD NAILS
+        ΠΕΝΤΕΛΗΣ 13,
+        ΑΓΙΑ ΠΑΡΑΣΚΕΥΗ 15343
+        ΤΗΛ.: 6909386660`;
       sendBrevoSms(client_phone, smsContent);
     }
     return { status: 200, body: { success: true, appointmentId: result.rows[0].id } };
