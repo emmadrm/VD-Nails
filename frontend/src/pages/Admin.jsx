@@ -10,6 +10,7 @@ import AdminSidebar from '../components/admin/AdminSidebar';
 import ClientHistoryPanel from '../components/admin/ClientHistoryPanel';
 import WeekCalendar from '../components/admin/WeekCalendar';
 import AppointmentEditPanel from '../components/admin/AppointmentEditPanel';
+import PopupDialog from '../components/PopupDialog';
 import {
   IconSearch, IconEdit, IconTrash, IconCheck, IconX, IconClock, IconAlert, IconMenu, IconHistory
 } from '../components/admin/icons';
@@ -1366,24 +1367,24 @@ export default function Admin() {
         )}
 
         {undoDialog.isOpen && (
-          <div className="pro-modal-overlay">
-            <div className="pro-modal" style={{ textAlign: 'center' }}>
-              <h3>{undoDialog.title}</h3>
-              <p style={{ color: 'var(--ink-soft)', marginBottom: 25, lineHeight: 1.5 }}>{undoDialog.message}</p>
-              <div className="pro-modal-actions" style={{ justifyContent: 'center' }}>
-                {undoDialog.action && (
-                  <button className="pro-btn primary" onClick={undoAppointmentChange} disabled={undoDialog.busy}>
-                    {undoDialog.busy ? 'Παρακαλώ περιμένετε…' : 'Αναίρεση'}
-                  </button>
-                )}
-                <button
-                  className="pro-btn secondary"
-                  onClick={() => setUndoDialog({ isOpen: false, title: '', message: '', action: null, busy: false })}
-                  disabled={undoDialog.busy}
-                >ΟΚ</button>
-              </div>
-            </div>
-          </div>
+          <PopupDialog
+            title={undoDialog.title}
+            message={undoDialog.message}
+            variant={undoDialog.action ? 'success' : 'info'}
+            busy={undoDialog.busy}
+            actions={[
+              ...(undoDialog.action ? [{
+                label: undoDialog.busy ? 'Παρακαλώ περιμένετε…' : 'Αναίρεση',
+                onClick: undoAppointmentChange,
+                variant: 'secondary'
+              }] : []),
+              {
+                label: 'ΟΚ',
+                onClick: () => setUndoDialog({ isOpen: false, title: '', message: '', action: null, busy: false }),
+                variant: 'primary'
+              }
+            ]}
+          />
         )}
 
         {phoneHistory && (

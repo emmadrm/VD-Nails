@@ -1,0 +1,158 @@
+.app-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(43, 31, 24, 0.52);
+  backdrop-filter: blur(5px);
+  animation: app-popup-fade-in 160ms ease-out;
+}
+
+.app-popup {
+  width: min(100%, 430px);
+  padding: 32px 30px 26px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 22px;
+  background: linear-gradient(145deg, #fff 0%, #fffaf6 100%);
+  box-shadow: 0 24px 70px rgba(35, 23, 16, 0.25);
+  text-align: center;
+  animation: app-popup-rise-in 200ms ease-out;
+}
+
+.app-popup-icon {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: #f3e9df;
+  color: #79583f;
+}
+
+.app-popup--success .app-popup-icon {
+  background: #e8f3e9;
+  color: #47744d;
+}
+
+.app-popup--error .app-popup-icon,
+.app-popup--warning .app-popup-icon {
+  background: #fbefea;
+  color: #a64d3c;
+}
+
+.app-popup-icon svg {
+  width: 27px;
+  height: 27px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.app-popup-title {
+  margin: 0;
+  color: #3b2b1f;
+  font-family: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.app-popup-message {
+  margin: 11px 0 0;
+  color: #71645a;
+  font-size: 0.98rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.app-popup-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 25px;
+}
+
+.app-popup-button {
+  min-width: 112px;
+  padding: 11px 20px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  font: inherit;
+  font-size: 0.94rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.app-popup-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.app-popup-button--primary {
+  background: #6b4b37;
+  color: #fff;
+  box-shadow: 0 5px 14px rgba(89, 58, 38, 0.18);
+}
+
+.app-popup-button--primary:hover:not(:disabled) {
+  background: #553a2b;
+}
+
+.app-popup-button--secondary {
+  border-color: #e6d8cb;
+  background: #fff;
+  color: #5a4435;
+}
+
+.app-popup-button--secondary:hover:not(:disabled) {
+  border-color: #bda58f;
+  background: #faf5f0;
+}
+
+.app-popup-button:focus-visible {
+  outline: 3px solid rgba(176, 137, 105, 0.45);
+  outline-offset: 3px;
+}
+
+.app-popup-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+@keyframes app-popup-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes app-popup-rise-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 420px) {
+  .app-popup {
+    padding: 27px 22px 22px;
+    border-radius: 18px;
+  }
+
+  .app-popup-actions {
+    flex-direction: column-reverse;
+  }
+
+  .app-popup-button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-popup-backdrop,
+  .app-popup {
+    animation: none;
+  }
+}

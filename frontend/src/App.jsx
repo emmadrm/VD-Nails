@@ -1,5 +1,6 @@
 import Header from './components/Header.jsx';
 import Footer from './components/Footer.jsx';
+import PopupHost from './components/PopupHost.jsx';
 
 import './index.css';
 import React, { useState, useEffect, Suspense, lazy} from 'react';
@@ -190,6 +191,7 @@ function App() {
             <Route path="/notfound" element={<NotFound />} />
           </Routes>
         </Suspense>
+        <PopupHost />
         <Footer />
       </BrowserRouter>
     </div>
