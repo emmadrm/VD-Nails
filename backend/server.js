@@ -117,6 +117,7 @@ const isAdminRequest = (req) => {
 };
 
 const BLOCKED_CLIENT_NAME = "🔐 ΚΛΕΙΣΤΟ / ΡΕΠΟ";
+const BLACKLISTED_BOOKING_MESSAGE = "Εχετε αποκλειστει απο τις υπηρεσιες μας. Για τυχον λαθος, παρακαλω επικοινωνηστε τηλεφωνικα";
 const normalizePhone = (phone) => {
   const digits = String(phone || '').replace(/\D/g, '');
   const internationalDigits = digits.startsWith('00') ? digits.slice(2) : digits;
@@ -515,6 +516,11 @@ app.post('/api/checkout/prepare', async (req, res) => {
     return res.status(400).json({ error: "Μη έγκυρο αίτημα πληρωμής." });
   }
   try {
+    const payload = pickPayload(type, req.body.payload);
+    if (type === 'appointment' && await isPhoneBlacklisted(payload.client_phone)) {
+      return res.status(403).json({ error: BLACKLISTED_BOOKING_MESSAGE });
+    }
+
     let pi;
     try { pi = await stripe.paymentIntents.retrieve(payment_intent_id); }
     catch { return res.status(400).json({ error: "Δεν βρέθηκε έγκυρη πληρωμή." }); }
@@ -524,7 +530,7 @@ app.post('/api/checkout/prepare', async (req, res) => {
       `INSERT INTO pending_checkouts (payment_intent_id, type, payload) VALUES ($1, $2, $3)
        ON CONFLICT (payment_intent_id) DO UPDATE SET payload = $3 WHERE pending_checkouts.result IS NULL
        RETURNING payment_intent_id`,
-      [payment_intent_id, type, JSON.stringify(pickPayload(type, req.body.payload))]
+      [payment_intent_id, type, JSON.stringify(payload)]
     );
     if (result.rows.length === 0) return res.status(409).json({ error: "Η πληρωμή αυτή έχει ήδη ολοκληρωθεί." });
     res.json({ success: true });
@@ -564,11 +570,16 @@ app.get('/api/checkout/status/:paymentIntentId', async (req, res) => {
 });
 
 app.post('/create-payment-intent', async (req, res) => {
-  const { type, products, services } = req.body;
+  const { type, products, services, client_phone } = req.body;
   try {
     let amount;
     if (type === 'order') amount = (await priceOrder(products)).totalCents;
-    else if (type === 'appointment') amount = (await priceServices(services)).priceCents;
+    else if (type === 'appointment') {
+      if (await isPhoneBlacklisted(client_phone)) {
+        return res.status(403).json({ error: BLACKLISTED_BOOKING_MESSAGE });
+      }
+      amount = (await priceServices(services)).priceCents;
+    }
     else return res.status(400).json({ error: "Μη έγκυρο αίτημα πληρωμής." });
 
     if (amount < STRIPE_MIN_CENTS) return res.status(400).json({ error: "Το ποσό είναι πολύ μικρό για online πληρωμή." });
@@ -869,11 +880,12 @@ const createAppointment = async (data, { isAdmin = false, paidIntent = null } = 
 
     if (!isAdmin && await isPhoneBlacklisted(normalizedClientPhone)) {
       const refunded = paidIntent ? await refundIntent(paidIntent) : false;
+      if (paidIntent && !refunded) {
+        console.error(`Could not refund blacklisted appointment payment ${paidIntent.id}.`);
+      }
       return {
         status: 403,
-        body: {
-          error: `Δεν είναι δυνατή η κράτηση με αυτό το τηλέφωνο.${paidIntent ? (refunded ? ' Η χρέωση επιστράφηκε αυτόματα.' : ' Επικοινωνήστε μαζί μας για την επιστροφή της χρέωσης.') : ''}`
-        }
+        body: { error: BLACKLISTED_BOOKING_MESSAGE }
       };
     }
 

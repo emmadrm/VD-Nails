@@ -270,7 +270,11 @@ export default function Booking() {
         const res = await fetch(`${API_URL}/create-payment-intent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'appointment', services: selectedServiceObjs.map(s => ({ name: s.name, price: Number(s.price), duration_minutes: parseInt(s.duration_minutes) })) })
+          body: JSON.stringify({
+            type: 'appointment',
+            client_phone: clientData.phone,
+            services: selectedServiceObjs.map(s => ({ name: s.name, price: Number(s.price), duration_minutes: parseInt(s.duration_minutes) }))
+          })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.clientSecret) throw new Error(data.error || t('booking.errorBank'));
