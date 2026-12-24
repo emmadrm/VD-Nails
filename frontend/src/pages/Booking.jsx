@@ -312,6 +312,7 @@ export default function Booking() {
   if (!isLoggedIn && !continueAsGuest) {
     return (
       <div className="booking-wrapper py-5">
+        <ToastContainer position="top-right" autoClose={3000} style={{ zIndex: 999999 }} />
         <div className="glass-card mx-auto" style={{ maxWidth: '520px', padding: '40px 35px', borderRadius: '15px' }}>
           <div className="booking-auth-gate">
             <div className="auth-icon-badge">
@@ -341,6 +342,7 @@ export default function Booking() {
 
   return (
     <div className="booking-wrapper py-5">
+      <ToastContainer position="top-right" autoClose={3000} style={{ zIndex: 999999 }} />
       <div className="glass-card mx-auto" style={{ maxWidth: '600px', padding: '30px', borderRadius: '15px' }}>
         <h2 className="booking-title text-center mb-4">{t('booking.title')}</h2>
 
