@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
@@ -57,6 +57,10 @@ export default function Admin() {
   const [products, setProducts] = useState([]);
   const [services, setServices] = useState([]);
   const [users, setUsers] = useState([]);
+  const [blacklistEntries, setBlacklistEntries] = useState([]);
+  const [editingCustomer, setEditingCustomer] = useState(null);
+  const [customerForm, setCustomerForm] = useState({ name: '', email: '', phone: '' });
+  const [blacklistForm, setBlacklistForm] = useState({ name: '', phone: '' });
 
   // Ιστορικό Χρηστών
   const [userSearchTerm, setUserSearchTerm] = useState('');
@@ -93,20 +97,35 @@ export default function Admin() {
   const [appointmentStats, setAppointmentStats] = useState(null);
   const [loadingStats, setLoadingStats] = useState(false);
 
-  const getAuthHeaders = () => {
+  const getAuthHeaders = useCallback(() => {
     return { 'Authorization': `Bearer ${localStorage.getItem('adminToken')}` };
-  };
+  }, []);
 
-  const getJsonHeaders = () => {
+  const getJsonHeaders = useCallback(() => {
     return { 'Content-Type': 'application/json', ...getAuthHeaders() };
-  };
+  }, [getAuthHeaders]);
 
-  const handleAuthError = (status) => {
+  const handleAuthError = useCallback((status) => {
     if (status === 401 || status === 403) {
       localStorage.removeItem('adminToken');
       navigate('/notfound');
     }
-  };
+  }, [navigate]);
+
+  const fetchBlacklist = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/admin/blacklist`, { headers: getJsonHeaders() });
+      if (res.status === 401 || res.status === 403) {
+        handleAuthError(res.status);
+        return;
+      }
+      if (!res.ok) {
+        const result = await res.json().catch(() => ({}));
+        throw new Error(result.error || "Σφάλμα φόρτωσης blacklist.");
+      }
+      setBlacklistEntries(await res.json());
+    } catch (err) { toast.error(err.message || "Σφάλμα φόρτωσης blacklist."); }
+  }, [API_URL, getJsonHeaders, handleAuthError]);
 
   // --- HELPER ΓΙΑ MODAL ΕΠΙΒΕΒΑΙΩΣΗΣ ---
   // Το modal είναι σταθερό στην οθόνη, οπότε η σελίδα μένει εκεί που ήταν (χωρίς scroll στην κορυφή).
@@ -138,30 +157,7 @@ export default function Admin() {
     });
   };
 
-  useEffect(() => {
-    if (!localStorage.getItem('adminToken')) { navigate('/notfound'); return; }
-    fetchAppointments(); fetchOrders(); fetchProducts(); fetchServices(); fetchUsers();
-  }, [navigate]);
-
-  useEffect(() => {
-    if (activeTab !== 'stats') return;
-    calculateDatesAndFetch();
-  }, [activeTab, statsRange, customStartDate, customEndDate]);
-
-  const calculateDatesAndFetch = () => {
-    let start = new Date(); let end = new Date();
-    if (statsRange === '1m') start.setMonth(start.getMonth() - 1);
-    else if (statsRange === '3m') start.setMonth(start.getMonth() - 3);
-    else if (statsRange === '6m') start.setMonth(start.getMonth() - 6);
-    else if (statsRange === '1y') start.setFullYear(start.getFullYear() - 1);
-    else if (statsRange === 'custom') {
-      if (!customStartDate || !customEndDate) return;
-      fetchData(customStartDate, customEndDate); return;
-    }
-    fetchData(start.toISOString().split('T')[0], end.toISOString().split('T')[0]);
-  };
-
-  const fetchData = async (start, end) => {
+  const fetchData = useCallback(async (start, end) => {
     setLoadingStats(true);
     try {
       const [salesRes, aptRes] = await Promise.all([
@@ -172,46 +168,127 @@ export default function Admin() {
         setSalesStats(await salesRes.json());
         setAppointmentStats(await aptRes.json());
       }
-    } catch (err) { toast.error("Σφάλμα φόρτωσης στατιστικών."); }
+    } catch { toast.error("Σφάλμα φόρτωσης στατιστικών."); }
     finally { setLoadingStats(false); }
-  };
+  }, [API_URL, getJsonHeaders]);
 
-  const fetchAppointments = async () => {
+  const fetchAppointments = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/admin/appointments`, { headers: getJsonHeaders() });
       if (!res.ok) return handleAuthError(res.status);
       setAppointments(await res.json());
-    } catch (err) { toast.error("Σφάλμα φόρτωσης ραντεβού."); }
-  };
+    } catch { toast.error("Σφάλμα φόρτωσης ραντεβού."); }
+  }, [API_URL, getJsonHeaders, handleAuthError]);
 
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/admin/orders`, { headers: getJsonHeaders() });
       if (!res.ok) return handleAuthError(res.status);
       setOrders(await res.json());
-    } catch (err) { toast.error("Σφάλμα φόρτωσης παραγγελιών."); }
-  };
+    } catch { toast.error("Σφάλμα φόρτωσης παραγγελιών."); }
+  }, [API_URL, getJsonHeaders, handleAuthError]);
 
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/products`, { headers: getJsonHeaders() });
       setProducts(await res.json());
-    } catch (err) { toast.error("Σφάλμα φόρτωσης προϊόντων."); }
-  };
+    } catch { toast.error("Σφάλμα φόρτωσης προϊόντων."); }
+  }, [API_URL, getJsonHeaders]);
 
-  const fetchServices = async () => {
+  const fetchServices = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/services`, { headers: getJsonHeaders() });
       setServices(await res.json());
-    } catch (err) { toast.error("Σφάλμα φόρτωσης υπηρεσιών."); }
-  };
+    } catch { toast.error("Σφάλμα φόρτωσης υπηρεσιών."); }
+  }, [API_URL, getJsonHeaders]);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/admin/users`, { headers: getJsonHeaders() });
       if (!res.ok) return handleAuthError(res.status);
       setUsers(await res.json());
-    } catch (err) { toast.error("Σφάλμα φόρτωσης χρηστών."); }
+    } catch { toast.error("Σφάλμα φόρτωσης χρηστών."); }
+  }, [API_URL, getJsonHeaders, handleAuthError]);
+
+  const calculateDatesAndFetch = useCallback(() => {
+    let start = new Date(); let end = new Date();
+    if (statsRange === '1m') start.setMonth(start.getMonth() - 1);
+    else if (statsRange === '3m') start.setMonth(start.getMonth() - 3);
+    else if (statsRange === '6m') start.setMonth(start.getMonth() - 6);
+    else if (statsRange === '1y') start.setFullYear(start.getFullYear() - 1);
+    else if (statsRange === 'custom') {
+      if (!customStartDate || !customEndDate) return;
+      fetchData(customStartDate, customEndDate); return;
+    }
+    fetchData(start.toISOString().split('T')[0], end.toISOString().split('T')[0]);
+  }, [customEndDate, customStartDate, fetchData, statsRange]);
+
+  useEffect(() => {
+    if (!localStorage.getItem('adminToken')) { navigate('/notfound'); return; }
+    void Promise.resolve().then(() => {
+      fetchAppointments(); fetchOrders(); fetchProducts(); fetchServices(); fetchUsers(); fetchBlacklist();
+    });
+  }, [navigate, fetchAppointments, fetchBlacklist, fetchOrders, fetchProducts, fetchServices, fetchUsers]);
+
+  useEffect(() => {
+    if (activeTab !== 'stats') return;
+    void Promise.resolve().then(calculateDatesAndFetch);
+  }, [activeTab, calculateDatesAndFetch]);
+
+  const handleUpdateCustomer = async (e) => {
+    e.preventDefault();
+    if (!customerForm.name.trim() || !/^\d{10,15}$/.test(customerForm.phone.replace(/\D/g, ''))) {
+      return toast.error("Συμπληρώστε όνομα και έγκυρο τηλέφωνο.");
+    }
+    if (editingCustomer.has_account && !customerForm.email.trim()) {
+      return toast.error("Το email είναι υποχρεωτικό για πελάτη με λογαριασμό.");
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/admin/users/${editingCustomer.id}`, {
+        method: 'PUT', headers: getJsonHeaders(),
+        body: JSON.stringify(customerForm)
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || "Σφάλμα ενημέρωσης πελάτη.");
+      toast.success("Τα στοιχεία του πελάτη ενημερώθηκαν.");
+      setEditingCustomer(null);
+      fetchUsers();
+      setSelectedUserHistory(current => current?.user?.id === result.user.id
+        ? { ...current, user: result.user }
+        : current);
+    } catch (err) { toast.error(err.message || "Σφάλμα ενημέρωσης πελάτη."); }
+  };
+
+  const handleAddBlacklistEntry = async (e) => {
+    e.preventDefault();
+    if (!blacklistForm.name.trim() || !/^\d{10,15}$/.test(blacklistForm.phone.replace(/\D/g, ''))) {
+      return toast.error("Συμπληρώστε όνομα και έγκυρο τηλέφωνο.");
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/admin/blacklist`, {
+        method: 'POST', headers: getJsonHeaders(),
+        body: JSON.stringify(blacklistForm)
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || "Σφάλμα προσθήκης στη blacklist.");
+      toast.success("Το τηλέφωνο προστέθηκε στη blacklist.");
+      setBlacklistForm({ name: '', phone: '' });
+      fetchBlacklist();
+    } catch (err) { toast.error(err.message || "Σφάλμα προσθήκης στη blacklist."); }
+  };
+
+  const handleRemoveBlacklistEntry = (entry) => {
+    triggerConfirm("Αφαίρεση από blacklist", `Να επιτραπούν ξανά οι κρατήσεις από το ${entry.name};`, async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/admin/blacklist/${entry.id}`, {
+          method: 'DELETE', headers: getJsonHeaders()
+        });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.error || "Σφάλμα αφαίρεσης από τη blacklist.");
+        toast.success("Το τηλέφωνο αφαιρέθηκε από τη blacklist.");
+        fetchBlacklist();
+      } catch (err) { toast.error(err.message || "Σφάλμα αφαίρεσης από τη blacklist."); }
+    });
   };
 
   const handleCreateCustomer = async (e) => {
@@ -241,7 +318,7 @@ export default function Admin() {
       if (!res.ok) return handleAuthError(res.status);
       const data = await res.json();
       setSelectedUserHistory({ user, ...data });
-    } catch (err) { toast.error("Σφάλμα φόρτωσης ιστορικού."); }
+    } catch { toast.error("Σφάλμα φόρτωσης ιστορικού."); }
     finally { setLoadingUserHistory(false); }
   };
 
@@ -253,7 +330,7 @@ export default function Admin() {
       if (!res.ok) return handleAuthError(res.status);
       const data = await res.json();
       setPhoneHistory({ label: clientName, ...data });
-    } catch (err) { toast.error("Σφάλμα φόρτωσης ιστορικού."); }
+    } catch { toast.error("Σφάλμα φόρτωσης ιστορικού."); }
     finally { setLoadingPhoneHistory(false); }
   };
 
@@ -282,7 +359,7 @@ export default function Admin() {
         toast.success("Το προϊόν αποθηκεύτηκε επιτυχώς!");
         setProductForm({ id: null, name: '', description: '', price: '', imageFile: null, stock: 10, category: 'Γενικά' });
         fetchProducts();
-      } catch (err) { toast.error("Αποτυχία αποθήκευσης προϊόντος."); }
+      } catch { toast.error("Αποτυχία αποθήκευσης προϊόντος."); }
     });
   };
 
@@ -293,7 +370,7 @@ export default function Admin() {
         if (!res.ok) throw new Error("Σφάλμα");
         toast.success("Το προϊόν διαγράφηκε.");
         fetchProducts();
-      } catch (err) { toast.error("Σφάλμα διαγραφής."); }
+      } catch { toast.error("Σφάλμα διαγραφής."); }
     });
   };
 
@@ -309,7 +386,7 @@ export default function Admin() {
         toast.success("Η υπηρεσία αποθηκεύτηκε.");
         setServiceForm({ id: null, category: 'Χέρια', name: '', description: '', price: '', duration_minutes: 60 });
         fetchServices();
-      } catch (err) { toast.error("Σφάλμα αποθήκευσης."); }
+      } catch { toast.error("Σφάλμα αποθήκευσης."); }
     });
   };
 
@@ -320,7 +397,7 @@ export default function Admin() {
         if (!res.ok) throw new Error("Σφάλμα");
         toast.success("Η υπηρεσία διαγράφηκε.");
         fetchServices();
-      } catch (err) { toast.error("Σφάλμα διαγραφής."); }
+      } catch { toast.error("Σφάλμα διαγραφής."); }
     });
   };
 
@@ -331,24 +408,7 @@ export default function Admin() {
         if (!res.ok) throw new Error("Σφάλμα");
         toast.success("Το ραντεβού διαγράφηκε.");
         fetchAppointments();
-      } catch (err) { toast.error("Σφάλμα κατά τη διαγραφή."); }
-    });
-  };
-
-  // --- ΑΠΟΣΤΟΛΗ ΠΑΡΑΓΓΕΛΙΑΣ ---
-  const handleShipmentToggle = (id, status) => {
-    triggerConfirm("Ενημέρωση Αποστολής", `Επιβεβαιώνετε ότι η παραγγελία είναι πλέον ${status ? 'Απεσταλμένη' : 'Σε Εκκρεμότητα'};`, async () => {
-      try {
-        const res = await fetch(`${API_URL}/api/admin/orders/update-shipment`, {
-          method: 'POST', headers: getJsonHeaders(), body: JSON.stringify({ saleId: id, shipped: status })
-        });
-        if (res.ok) {
-          toast.success(`Η παραγγελία σημειώθηκε ως ${status ? 'Απεσταλμένη' : 'Εκκρεμής'}.`);
-          setOrders(orders.map(o => o.id === id ? { ...o, shipped: status } : o));
-        } else {
-          toast.error("Αποτυχία ενημέρωσης.");
-        }
-      } catch (err) { toast.error("Σφάλμα σύνδεσης."); }
+      } catch { toast.error("Σφάλμα κατά τη διαγραφή."); }
     });
   };
 
@@ -404,7 +464,7 @@ export default function Admin() {
         }
         toast.success(action.success);
         fetchAppointments();
-      } catch (err) { toast.error("Σφάλμα σύνδεσης."); }
+      } catch { toast.error("Σφάλμα σύνδεσης."); }
     }, needsPaidAmount ? {
       inputLabel: 'Ποσό που πληρώθηκε (€)',
       inputValue: Number(appointment.paid_amount ?? appointment.service_price ?? 0).toFixed(2),
@@ -429,7 +489,7 @@ export default function Admin() {
           toast.success("Η κατάσταση της παραγγελίας ενημερώθηκε!");
           fetchOrders();
         }
-      } catch (err) { toast.error("Σφάλμα."); }
+      } catch { toast.error("Σφάλμα."); }
     });
   };
 
@@ -1089,12 +1149,63 @@ export default function Admin() {
                           <td data-label="Ραντεβού" style={{ textAlign: 'center' }}>{u.appointment_count}</td>
                           <td data-label="Παραγγελίες" style={{ textAlign: 'center' }}>{u.order_count}</td>
                           <td data-label="Ενέργειες" style={{ textAlign: 'right' }}>
-                            <button className="admin-btn admin-btn-secondary admin-btn-sm" onClick={() => fetchUserHistory(u)}>Ιστορικό</button>
+                            <div className="admin-row-actions" style={{ justifyContent: 'flex-end' }}>
+                              <button className="admin-btn admin-btn-secondary admin-btn-sm" onClick={() => fetchUserHistory(u)}>Ιστορικό</button>
+                              <button
+                                className="admin-icon-btn"
+                                title="Επεξεργασία στοιχείων"
+                                onClick={() => {
+                                  setEditingCustomer(u);
+                                  setCustomerForm({ name: u.name, email: u.email || '', phone: u.phone });
+                                }}
+                              ><IconEdit size={15} /></button>
+                            </div>
                           </td>
                         </tr>
                       ))}
                   </tbody>
                 </table>
+              </div>
+              <div style={{ borderTop: '1px solid var(--line)', marginTop: 20, paddingTop: 18 }}>
+                <h3 className="admin-h" style={{ marginBottom: 6 }}>Blacklist τηλεφώνων</h3>
+                <p className="admin-subtle" style={{ marginBottom: 16 }}>
+                  Τα τηλέφωνα εδώ δεν μπορούν να χρησιμοποιηθούν για νέες κρατήσεις, είτε ως επισκέπτης είτε με λογαριασμό.
+                </p>
+                <form onSubmit={handleAddBlacklistEntry} className="admin-form" style={{ marginBottom: 18 }}>
+                  <div className="admin-form-row">
+                    <div className="admin-field">
+                      <label className="admin-label">Όνομα πελάτη</label>
+                      <input
+                        type="text" className="admin-input" required maxLength={255}
+                        value={blacklistForm.name}
+                        onChange={e => setBlacklistForm({ ...blacklistForm, name: e.target.value })}
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-label">Τηλέφωνο</label>
+                      <input
+                        type="tel" className="admin-input" required
+                        value={blacklistForm.phone}
+                        onChange={e => setBlacklistForm({ ...blacklistForm, phone: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" className="admin-btn admin-btn-secondary admin-btn-sm">Προσθήκη στη blacklist</button>
+                </form>
+                <div className="admin-stack" style={{ gap: 8 }}>
+                  {blacklistEntries.length ? blacklistEntries.map(entry => (
+                    <div key={entry.id} className="admin-list-item-row">
+                      <div>
+                        <strong>{entry.name}</strong>
+                        <span className="admin-cell-sub">{entry.phone}</span>
+                      </div>
+                      <button
+                        className="admin-btn admin-btn-secondary admin-btn-sm"
+                        onClick={() => handleRemoveBlacklistEntry(entry)}
+                      >Αφαίρεση</button>
+                    </div>
+                  )) : <p className="admin-empty">Δεν υπάρχουν αποκλεισμένα τηλέφωνα.</p>}
+                </div>
               </div>
             </div>
 
@@ -1224,6 +1335,44 @@ export default function Admin() {
                   <input type="tel" className="admin-input" required value={newCustomerForm.phone} onChange={e => setNewCustomerForm({ ...newCustomerForm, phone: e.target.value })} />
                 </div>
                 <button type="submit" className="admin-btn admin-btn-primary admin-btn-block">Δημιουργία</button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {editingCustomer && (
+          <div className="admin-panel-overlay" onClick={() => setEditingCustomer(null)}>
+            <div className="admin-panel" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+              <div className="admin-panel-header">
+                <h4 className="admin-h">Επεξεργασία στοιχείων πελάτη</h4>
+                <button className="admin-icon-btn" onClick={() => setEditingCustomer(null)}><IconX size={15} /></button>
+              </div>
+              <form onSubmit={handleUpdateCustomer} className="admin-form">
+                <div className="admin-field">
+                  <label className="admin-label">Όνομα</label>
+                  <input
+                    type="text" className="admin-input" required maxLength={255}
+                    value={customerForm.name}
+                    onChange={e => setCustomerForm({ ...customerForm, name: e.target.value })}
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">Email</label>
+                  <input
+                    type="email" className="admin-input" required={editingCustomer.has_account}
+                    value={customerForm.email}
+                    onChange={e => setCustomerForm({ ...customerForm, email: e.target.value })}
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">Τηλέφωνο</label>
+                  <input
+                    type="tel" className="admin-input" required
+                    value={customerForm.phone}
+                    onChange={e => setCustomerForm({ ...customerForm, phone: e.target.value })}
+                  />
+                </div>
+                <button type="submit" className="admin-btn admin-btn-primary admin-btn-block">Αποθήκευση</button>
               </form>
             </div>
           </div>

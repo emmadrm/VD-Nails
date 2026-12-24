@@ -151,6 +151,15 @@ const initDatabase = async () => {
     await pool.query(`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;`);
 
     await pool.query(`
+      CREATE TABLE IF NOT EXISTS appointment_blacklist (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        phone VARCHAR(20) NOT NULL UNIQUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    await pool.query(`
       CREATE TABLE IF NOT EXISTS password_reset_tokens (
         id SERIAL PRIMARY KEY,
         user_id INT REFERENCES users(id) ON DELETE CASCADE,

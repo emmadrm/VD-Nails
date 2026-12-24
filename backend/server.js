@@ -117,6 +117,23 @@ const isAdminRequest = (req) => {
 };
 
 const BLOCKED_CLIENT_NAME = "🔐 ΚΛΕΙΣΤΟ / ΡΕΠΟ";
+const normalizePhone = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const internationalDigits = digits.startsWith('00') ? digits.slice(2) : digits;
+  return internationalDigits.startsWith('30') && internationalDigits.length === 12
+    ? internationalDigits.slice(2)
+    : internationalDigits;
+};
+
+const isPhoneBlacklisted = async (phone, db = pool) => {
+  const normalizedPhone = normalizePhone(phone);
+  if (!normalizedPhone) return false;
+  const result = await db.query(
+    'SELECT 1 FROM appointment_blacklist WHERE phone = $1',
+    [normalizedPhone]
+  );
+  return result.rowCount > 0;
+};
 
 const verifyOwnUser = (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -144,7 +161,7 @@ const verifyOwnUser = (req, res, next) => {
 let reminderJobRunning = false;
 let lastReminderCheck = '';
 
-const isAppointmentReminderTime = () => {
+const getAthensDateTimeParts = () => {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Athens',
     year: 'numeric',
@@ -154,7 +171,17 @@ const isAppointmentReminderTime = () => {
     minute: '2-digit',
     hourCycle: 'h23'
   }).formatToParts(new Date());
-  const localTime = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return Object.fromEntries(parts.map(part => [part.type, part.value]));
+};
+
+const getNextCalendarDate = (date) => {
+  const nextDate = new Date(`${date}T12:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  return nextDate.toISOString().slice(0, 10);
+};
+
+const isAppointmentReminderTime = () => {
+  const localTime = getAthensDateTimeParts();
   return localTime.hour === '10' && localTime.minute === '00'
     ? `${localTime.year}-${localTime.month}-${localTime.day} ${localTime.hour}:${localTime.minute}`
     : null;
@@ -178,8 +205,7 @@ const sendAppointmentReminders = async () => {
     const dueAppointments = await client.query(
       `SELECT id, client_phone, appointment_date::text AS appointment_date, appointment_time
        FROM appointments
-       WHERE appointment_date = (NOW() AT TIME ZONE 'Europe/Athens')::date
-         AND (created_at AT TIME ZONE current_setting('TIMEZONE') AT TIME ZONE 'Europe/Athens')::date < appointment_date
+       WHERE appointment_date = (NOW() AT TIME ZONE 'Europe/Athens')::date + 1
          AND status = 'confirmed'
          AND client_name <> $1
          AND client_phone IS NOT NULL
@@ -190,18 +216,7 @@ const sendAppointmentReminders = async () => {
     );
 
     for (const appointment of dueAppointments.rows) {
-      const date = appointment.appointment_date.split('-').reverse().join('/');
-      const time = appointment.appointment_time.slice(0, 5);
-      const sent = await sendBrevoSms(
-        appointment.client_phone,
-        `Υπενθυμίζουμε το ραντεβού σας για σήμερα ${date} στις ${time}.`
-      );
-      if (sent) {
-        await client.query(
-          'UPDATE appointments SET reminder_sms_sent_at = NOW() WHERE id = $1 AND reminder_sms_sent_at IS NULL',
-          [appointment.id]
-        );
-      } else {
+      if (!await sendAppointmentReminder(appointment, client)) {
         console.error(`Appointment reminder SMS was not sent for appointment ${appointment.id}.`);
       }
     }
@@ -255,6 +270,44 @@ const sendBrevoSms = async (phone, content) => {
     return true;
   } catch (err) { console.error(err.message); }
   return false;
+};
+
+const sendAppointmentReminder = async (appointment, db = pool) => {
+  const claim = await db.query(
+    `UPDATE appointments SET reminder_sms_sent_at = NOW()
+     WHERE id = $1 AND reminder_sms_sent_at IS NULL
+       AND status = 'confirmed'
+       AND confirmation_sms_enabled = TRUE
+       AND client_name <> $2
+     RETURNING reminder_sms_sent_at`,
+    [appointment.id, BLOCKED_CLIENT_NAME]
+  );
+  if (claim.rowCount === 0) return true;
+
+  const date = appointment.appointment_date.split('-').reverse().join('/');
+  const time = String(appointment.appointment_time).slice(0, 5);
+  const sent = await sendBrevoSms(
+    appointment.client_phone,
+    `Υπενθυμίζουμε το ραντεβού σας για αύριο ${date} στις ${time}.`
+  );
+  if (!sent) {
+    await db.query(
+      `UPDATE appointments SET reminder_sms_sent_at = NULL
+       WHERE id = $1 AND reminder_sms_sent_at = $2`,
+      [appointment.id, claim.rows[0].reminder_sms_sent_at]
+    );
+  }
+  return sent;
+};
+
+const sendNextDayReminderWhenLateBooked = async (appointment) => {
+  if (!appointment.confirmation_sms_enabled || appointment.client_name === BLOCKED_CLIENT_NAME) return;
+  const localNow = getAthensDateTimeParts();
+  const today = `${localNow.year}-${localNow.month}-${localNow.day}`;
+  if (Number(localNow.hour) < 10 || appointment.appointment_date !== getNextCalendarDate(today)) return;
+
+  const sent = await sendAppointmentReminder(appointment);
+  if (!sent) console.error(`Appointment reminder SMS was not sent for appointment ${appointment.id}.`);
 };
 
 const sendTelegramAppointmentNotification = async (appointment) => {
@@ -803,6 +856,27 @@ const createAppointment = async (data, { isAdmin = false, paidIntent = null } = 
       return { status: 409, body: { error: `Το ποσό της πληρωμής δεν αντιστοιχεί στις υπηρεσίες. ${refunded ? 'Η χρέωση επιστράφηκε αυτόματα.' : 'Επικοινωνήστε μαζί μας για επιστροφή της χρέωσης.'}` } };
     }
 
+    const normalizedClientPhone = normalizePhone(client_phone);
+    if (!isAdmin && (normalizedClientPhone.length < 10 || normalizedClientPhone.length > 15)) {
+      const refunded = paidIntent ? await refundIntent(paidIntent) : false;
+      return {
+        status: 400,
+        body: {
+          error: `Συμπληρώστε έγκυρο τηλέφωνο επικοινωνίας.${paidIntent ? (refunded ? ' Η χρέωση επιστράφηκε αυτόματα.' : ' Επικοινωνήστε μαζί μας για την επιστροφή της χρέωσης.') : ''}`
+        }
+      };
+    }
+
+    if (!isAdmin && await isPhoneBlacklisted(normalizedClientPhone)) {
+      const refunded = paidIntent ? await refundIntent(paidIntent) : false;
+      return {
+        status: 403,
+        body: {
+          error: `Δεν είναι δυνατή η κράτηση με αυτό το τηλέφωνο.${paidIntent ? (refunded ? ' Η χρέωση επιστράφηκε αυτόματα.' : ' Επικοινωνήστε μαζί μας για την επιστροφή της χρέωσης.') : ''}`
+        }
+      };
+    }
+
     lock = await acquireDateLock(appointment_date);
     const validSlot = isAdmin
       ? isValidAdminAppointment(appointment_date, appointment_time, effectiveDuration)
@@ -880,6 +954,16 @@ const createAppointment = async (data, { isAdmin = false, paidIntent = null } = 
         ΤΗΛ.: 6909386660`;
       sendBrevoSms(client_phone, smsContent);
     }
+    void sendNextDayReminderWhenLateBooked({
+      id: result.rows[0].id,
+      client_name,
+      client_phone,
+      appointment_date,
+      appointment_time,
+      confirmation_sms_enabled: confirmationSmsEnabled
+    }).catch(err => {
+      console.error(`Appointment reminder failed for appointment ${result.rows[0].id}:`, err);
+    });
     return { status: 200, body: { success: true, appointmentId: result.rows[0].id } };
   } catch (err) {
     if (err instanceof PricingError) return { status: 400, body: { error: err.message } };
@@ -1051,6 +1135,15 @@ app.put('/api/appointments/:id', verifyUserOrAdmin, async (req, res) => {
        WHERE id=$3`,
       [appointment_date, appointment_time, id]
     );
+    await lock.release();
+    lock = null;
+    void sendNextDayReminderWhenLateBooked({
+      ...apt,
+      appointment_date,
+      appointment_time
+    }).catch(err => {
+      console.error(`Appointment reminder failed for appointment ${id}:`, err);
+    });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
   finally { if (lock) await lock.release().catch(() => {}); }
@@ -1108,6 +1201,19 @@ app.put('/api/appointments/:id/details', verifyAdmin, async (req, res) => {
          WHERE id=$9`,
         [client_name, client_phone, client_email, service_name, appointment_date, appointment_time, effectiveDuration, appointmentNotes || null, id]
       );
+    }
+    const reminderInfo = await lock.client.query(
+      `SELECT id, client_name, client_phone, confirmation_sms_enabled,
+              TO_CHAR(appointment_date, 'YYYY-MM-DD') AS appointment_date, appointment_time
+       FROM appointments WHERE id = $1`,
+      [id]
+    );
+    await lock.release();
+    lock = null;
+    if (reminderInfo.rows[0]) {
+      void sendNextDayReminderWhenLateBooked(reminderInfo.rows[0]).catch(err => {
+        console.error(`Appointment reminder failed for appointment ${id}:`, err);
+      });
     }
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -1350,6 +1456,48 @@ app.get('/api/admin/users', verifyAdmin, async (req, res) => {
   } catch (err) { res.status(500).json({ error: "Σφάλμα" }); }
 });
 
+app.put('/api/admin/users/:id', verifyAdmin, async (req, res) => {
+  const { id } = req.params;
+  if (!/^[1-9]\d*$/.test(id)) return res.status(400).json({ error: 'Μη έγκυρος πελάτης.' });
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
+  const normalizedPhone = normalizePhone(phone);
+  const phoneVariants = normalizedPhone.length === 10
+    ? [normalizedPhone, `30${normalizedPhone}`, `0030${normalizedPhone}`]
+    : [normalizedPhone];
+
+  if (!name || name.length > 255 || normalizedPhone.length < 10 || normalizedPhone.length > 15) {
+    return res.status(400).json({ error: 'Συμπληρώστε έγκυρο όνομα και τηλέφωνο.' });
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Το email δεν είναι έγκυρο.' });
+  }
+
+  try {
+    const duplicatePhone = await pool.query(
+      `SELECT id FROM users
+       WHERE id <> $2 AND regexp_replace(phone, '\\D', '', 'g') = ANY($1::text[])`,
+      [phoneVariants, id]
+    );
+    if (duplicatePhone.rowCount > 0) {
+      return res.status(409).json({ error: 'Υπάρχει ήδη πελάτης με αυτό το τηλέφωνο.' });
+    }
+
+    const result = await pool.query(
+      `UPDATE users SET name = $1, email = $2, phone = $3
+       WHERE id = $4
+       RETURNING id, name, email, phone, created_at, (password_hash IS NOT NULL) AS has_account`,
+      [name, email || null, phone, id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Ο πελάτης δεν βρέθηκε.' });
+    res.json({ success: true, user: result.rows[0] });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'Το email χρησιμοποιείται ήδη από άλλον πελάτη.' });
+    res.status(500).json({ error: 'Σφάλμα ενημέρωσης πελάτη.' });
+  }
+});
+
 app.post('/api/admin/users', verifyAdmin, async (req, res) => {
   const { name, phone } = req.body;
   if (!name || !phone) return res.status(400).json({ error: "Όνομα και τηλέφωνο είναι υποχρεωτικά." });
@@ -1368,6 +1516,54 @@ app.post('/api/admin/users', verifyAdmin, async (req, res) => {
     );
     res.json({ success: true, user: result.rows[0] });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.get('/api/admin/blacklist', verifyAdmin, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT id, name, phone, created_at FROM appointment_blacklist ORDER BY created_at DESC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Could not fetch appointment blacklist:', err);
+    res.status(500).json({ error: 'Σφάλμα φόρτωσης αποκλεισμένων πελατών.' });
+  }
+});
+
+app.post('/api/admin/blacklist', verifyAdmin, async (req, res) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const phone = normalizePhone(req.body.phone);
+  if (!name || name.length > 255 || phone.length < 10 || phone.length > 15) {
+    return res.status(400).json({ error: 'Συμπληρώστε όνομα και έγκυρο τηλέφωνο.' });
+  }
+
+  try {
+    const result = await pool.query(
+      `INSERT INTO appointment_blacklist (name, phone) VALUES ($1, $2)
+       RETURNING id, name, phone, created_at`,
+      [name, phone]
+    );
+    res.status(201).json({ success: true, entry: result.rows[0] });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'Το τηλέφωνο βρίσκεται ήδη στη blacklist.' });
+    console.error('Could not add phone to appointment blacklist:', err);
+    res.status(500).json({ error: 'Σφάλμα προσθήκης στη blacklist.' });
+  }
+});
+
+app.delete('/api/admin/blacklist/:id', verifyAdmin, async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) return res.status(400).json({ error: 'Μη έγκυρη εγγραφή.' });
+  try {
+    const result = await pool.query(
+      'DELETE FROM appointment_blacklist WHERE id = $1 RETURNING id',
+      [req.params.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Η εγγραφή δεν βρέθηκε.' });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Could not remove phone from appointment blacklist:', err);
+    res.status(500).json({ error: 'Σφάλμα αφαίρεσης από τη blacklist.' });
+  }
 });
 
 app.get('/api/admin/users/:id/history', verifyAdmin, async (req, res) => {
