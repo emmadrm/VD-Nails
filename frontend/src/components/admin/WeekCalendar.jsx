@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { toast } from 'react-toastify';
+import { toast } from '../../utils/notifications';
 import DatePicker from 'react-datepicker';
 import ServicePicker from './ServicePicker';
 import TimeInput24 from './TimeInput24';

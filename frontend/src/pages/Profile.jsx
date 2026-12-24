@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import '../index.css';
 import { useNavigate } from 'react-router-dom';
-import { ToastContainer, toast } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
+import { toast } from '../utils/notifications';
 import { useTranslation } from 'react-i18next';
 import { generateFreeSlots } from '../businessHours';
 
@@ -324,8 +323,6 @@ export default function Profile() {
           )}
         </div>
       </div>
-
-       <ToastContainer position="top-right" autoClose={3000} style={{zIndex: 999999 }}/>
 
       {/* MODAL ΜΕΤΑΘΕΣΗΣ */}
       {rescheduleModal.isOpen && (

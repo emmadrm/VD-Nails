@@ -91,6 +91,13 @@ const initDatabase = async () => {
     await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS appointment_notes TEXT;`);
     await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS confirmation_sms_enabled BOOLEAN NOT NULL DEFAULT TRUE;`);
     await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS reminder_sms_sent_at TIMESTAMP;`);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS deleted_appointments (
+        appointment_id INTEGER PRIMARY KEY,
+        appointment_data JSONB NOT NULL,
+        deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
 
     // 4. ΠΙΝΑΚΑΣ: Υπηρεσίες (Περιλαμβάνει πλέον description)
     await pool.query(`

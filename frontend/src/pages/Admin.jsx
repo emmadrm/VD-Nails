@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ToastContainer, toast } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
+import { toast } from '../utils/notifications';
 import { registerLocale } from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import el from 'date-fns/locale/el';
@@ -48,6 +47,7 @@ export default function Admin() {
 
   // State για το Καθολικό Modal Επιβεβαίωσης
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, title: '', message: '', onConfirm: null, inputLabel: '', inputValue: '', selectLabel: '', selectValue: '', checkboxLabel: '', checkboxValue: false });
+  const [undoDialog, setUndoDialog] = useState({ isOpen: false, title: '', message: '', action: null, busy: false });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Tabs
@@ -405,11 +405,66 @@ export default function Admin() {
     triggerConfirm("Διαγραφή Κράτησης", "Το ραντεβού θα διαγραφεί οριστικά και δεν θα εμφανίζεται στο ιστορικό ή στα έσοδα. Για απλή ακύρωση χρησιμοποιήστε το κουμπί ✕.", async () => {
       try {
         const res = await fetch(`${API_URL}/api/appointments/${id}`, { method: 'DELETE', headers: getJsonHeaders() });
-        if (!res.ok) throw new Error("Σφάλμα");
-        toast.success("Το ραντεβού διαγράφηκε.");
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || "Σφάλμα κατά τη διαγραφή.");
+        }
+        setUndoDialog({
+          isOpen: true,
+          title: "Το ραντεβού διαγράφηκε",
+          message: "Μπορείς να αναιρέσεις τώρα τη διαγραφή και να επαναφέρεις το ραντεβού.",
+          action: { type: 'delete', id },
+          busy: false
+        });
         fetchAppointments();
-      } catch { toast.error("Σφάλμα κατά τη διαγραφή."); }
+      } catch (err) { toast.error(err.message || "Σφάλμα κατά τη διαγραφή."); }
     });
+  };
+
+  const undoAppointmentChange = async () => {
+    if (!undoDialog.action || undoDialog.busy) return;
+    const action = undoDialog.action;
+    setUndoDialog(dialog => ({ ...dialog, busy: true }));
+    try {
+      const isCancellation = action.type === 'cancel';
+      const res = await fetch(
+        isCancellation
+          ? `${API_URL}/api/appointments/${action.id}/status`
+          : `${API_URL}/api/appointments/${action.id}/restore`,
+        {
+          method: isCancellation ? 'PUT' : 'POST',
+          headers: getJsonHeaders(),
+          ...(isCancellation ? {
+            body: JSON.stringify({
+              status: 'confirmed',
+              send_reactivation_sms: action.sendReactivationSms
+            })
+          } : {})
+        }
+      );
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          handleAuthError(res.status);
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Δεν ήταν δυνατή η αναίρεση.");
+      }
+      await fetchAppointments();
+      setUndoDialog({
+        isOpen: true,
+        title: "Η αναίρεση ολοκληρώθηκε",
+        message: isCancellation ? "Το ραντεβού επανήλθε ως ενεργό." : "Το διαγραμμένο ραντεβού επαναφέρθηκε.",
+        action: null,
+        busy: false
+      });
+    } catch (err) {
+      setUndoDialog(dialog => ({
+        ...dialog,
+        message: err.message || "Δεν ήταν δυνατή η αναίρεση. Δοκιμάστε ξανά.",
+        busy: false
+      }));
+    }
   };
 
   const handleLogout = () => {
@@ -462,7 +517,19 @@ export default function Admin() {
           const errData = await res.json().catch(() => ({}));
           return toast.error(errData.error || "Αποτυχία ενημέρωσης ραντεβού.");
         }
-        toast.success(action.success);
+        if (status === 'cancelled') {
+          setUndoDialog({
+            isOpen: true,
+            title: "Το ραντεβού ακυρώθηκε",
+            message: sendCancellationSms
+              ? "Μπορείς να αναιρέσεις τώρα την ακύρωση. Αν είχε επιλεγεί SMS ακύρωσης, θα σταλεί ενημέρωση επαναφοράς."
+              : "Μπορείς να αναιρέσεις τώρα την ακύρωση.",
+            action: { type: 'cancel', id, sendReactivationSms: sendCancellationSms === true },
+            busy: false
+          });
+        } else {
+          toast.success(action.success);
+        }
         fetchAppointments();
       } catch { toast.error("Σφάλμα σύνδεσης."); }
     }, needsPaidAmount ? {
@@ -1222,8 +1289,6 @@ export default function Admin() {
           </div>
         )}
 
-        <ToastContainer position="top-right" autoClose={3000} style={{ zIndex: 999999 }} />
-
         {editingApt && (
           <AppointmentEditPanel
             key={editingApt.id}
@@ -1295,6 +1360,27 @@ export default function Admin() {
                   {confirmDialog.busy ? 'Παρακαλώ περιμένετε…' : 'Ναι, επιβεβαίωση'}
                 </button>
                 <button className="pro-btn secondary" onClick={() => setConfirmDialog({ isOpen: false, title: '', message: '', onConfirm: null, inputLabel: '', inputValue: '', selectLabel: '', selectValue: '', checkboxLabel: '', checkboxValue: false })} disabled={confirmDialog.busy}>Άκυρο</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {undoDialog.isOpen && (
+          <div className="pro-modal-overlay">
+            <div className="pro-modal" style={{ textAlign: 'center' }}>
+              <h3>{undoDialog.title}</h3>
+              <p style={{ color: 'var(--ink-soft)', marginBottom: 25, lineHeight: 1.5 }}>{undoDialog.message}</p>
+              <div className="pro-modal-actions" style={{ justifyContent: 'center' }}>
+                {undoDialog.action && (
+                  <button className="pro-btn primary" onClick={undoAppointmentChange} disabled={undoDialog.busy}>
+                    {undoDialog.busy ? 'Παρακαλώ περιμένετε…' : 'Αναίρεση'}
+                  </button>
+                )}
+                <button
+                  className="pro-btn secondary"
+                  onClick={() => setUndoDialog({ isOpen: false, title: '', message: '', action: null, busy: false })}
+                  disabled={undoDialog.busy}
+                >ΟΚ</button>
               </div>
             </div>
           </div>

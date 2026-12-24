@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ToastContainer, toast } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
+import { toast } from '../utils/notifications';
 import CartSidebar from '../components/CartSidebar';
 import '../index.css';
 
@@ -125,7 +124,6 @@ function Shop({ cart, setCart }) {
         setCart={setCart}
       />
 
-      <ToastContainer position="top-right" autoClose={3000} />
     </div>
   );
 }

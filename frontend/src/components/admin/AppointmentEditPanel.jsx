@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { toast } from 'react-toastify';
+import { toast } from '../../utils/notifications';
 import ServicePicker from './ServicePicker';
 import TimeInput24 from './TimeInput24';
 import { IconX, IconHistory } from './icons';

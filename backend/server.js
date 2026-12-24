@@ -1021,12 +1021,16 @@ app.put('/api/appointments/:id/status', verifyUserOrAdmin, async (req, res) => {
   const { id } = req.params;
   const { status, paid_amount, paid_method } = req.body;
   const sendCancellationSms = req.body.send_cancellation_sms;
+  const sendReactivationSms = req.body.send_reactivation_sms;
   if (!APPOINTMENT_STATUSES.includes(status)) return res.status(400).json({ error: "Μη έγκυρη κατάσταση ραντεβού." });
   if ((paid_amount !== undefined || paid_method !== undefined) && (!req.isAdmin || status !== 'completed')) {
     return res.status(400).json({ error: "Τα στοιχεία πληρωμής μπορούν να οριστούν μόνο από τον admin κατά την ολοκλήρωση." });
   }
   if (sendCancellationSms !== undefined && (!req.isAdmin || status !== 'cancelled' || typeof sendCancellationSms !== 'boolean')) {
     return res.status(400).json({ error: "Η επιλογή SMS ακύρωσης δεν είναι έγκυρη." });
+  }
+  if (sendReactivationSms !== undefined && (!req.isAdmin || status !== 'confirmed' || typeof sendReactivationSms !== 'boolean')) {
+    return res.status(400).json({ error: "Η επιλογή SMS επαναφοράς δεν είναι έγκυρη." });
   }
   let lock = null;
   try {
@@ -1072,6 +1076,11 @@ app.put('/api/appointments/:id/status', verifyUserOrAdmin, async (req, res) => {
       (req.isAdmin
         ? sendCancellationSms === true
         : apt.confirmation_sms_enabled !== false);
+    const shouldNotifyReactivation = status === 'confirmed' &&
+      apt.status === 'cancelled' &&
+      sendReactivationSms === true &&
+      apt.client_name !== BLOCKED_CLIENT_NAME &&
+      apt.client_phone;
     await lock.client.query(
       `UPDATE appointments
        SET status = $1::varchar,
@@ -1089,6 +1098,15 @@ app.put('/api/appointments/:id/status', verifyUserOrAdmin, async (req, res) => {
       await sendBrevoSms(
         apt.client_phone,
         `Το ραντεβού σας στις ${appointmentDate} και ώρα ${appointmentTime} για ${apt.service_name} ακυρώθηκε. VD Nails.`
+      );
+    }
+    if (shouldNotifyReactivation) {
+      const [year, month, day] = apt.date_str.split('-');
+      const appointmentDate = `${day}/${month}/${year}`;
+      const appointmentTime = apt.appointment_time.slice(0, 5);
+      await sendBrevoSms(
+        apt.client_phone,
+        `Το ραντεβού σας στις ${appointmentDate} και ώρα ${appointmentTime} για ${apt.service_name} επανήλθε κανονικά. VD Nails.`
       );
     }
     res.json({ success: true });
@@ -1235,9 +1253,86 @@ app.put('/api/appointments/:id/details', verifyAdmin, async (req, res) => {
 app.delete('/api/appointments/:id', verifyAdmin, async (req, res) => {
   const { id } = req.params;
   try {
-    await pool.query('DELETE FROM appointments WHERE id = $1', [id]);
+    const result = await pool.query(
+      `WITH deleted AS (
+         DELETE FROM appointments WHERE id = $1 RETURNING *
+       )
+       INSERT INTO deleted_appointments (appointment_id, appointment_data)
+       SELECT id, TO_JSONB(deleted) FROM deleted
+       ON CONFLICT (appointment_id) DO UPDATE
+       SET appointment_data = EXCLUDED.appointment_data, deleted_at = NOW()
+       RETURNING appointment_id`,
+      [id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Το ραντεβού δεν βρέθηκε." });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/appointments/:id/restore', verifyAdmin, async (req, res) => {
+  const { id } = req.params;
+  let lock = null;
+  try {
+    const archived = await pool.query(
+      'SELECT appointment_data FROM deleted_appointments WHERE appointment_id = $1',
+      [id]
+    );
+    if (!archived.rows[0]) return res.status(404).json({ error: "Το διαγραμμένο ραντεβού δεν βρέθηκε." });
+
+    const appointment = archived.rows[0].appointment_data;
+    lock = await acquireDateLock(appointment.appointment_date);
+    const saved = await lock.client.query(
+      'SELECT appointment_data FROM deleted_appointments WHERE appointment_id = $1 FOR UPDATE',
+      [id]
+    );
+    if (!saved.rows[0]) return res.status(404).json({ error: "Το διαγραμμένο ραντεβού δεν βρέθηκε." });
+
+    const data = saved.rows[0].appointment_data;
+    const duration = await getEffectiveDuration(data.service_name, data.duration);
+    if (await hasAppointmentOverlap(data.appointment_date, data.appointment_time, duration, data.id, lock.client)) {
+      return res.status(409).json({ error: "Η ώρα του ραντεβού έχει πλέον κλειστεί από άλλο ραντεβού." });
+    }
+
+    await lock.client.query(
+      `INSERT INTO appointments (
+         id, client_name, client_email, client_phone, service_name, appointment_date, appointment_time,
+         payment_type, service_price, payment_status, duration, status, stripe_payment_intent_id, user_id,
+         created_at, paid_amount, completion_payment_method, appointment_notes, confirmation_sms_enabled,
+         reminder_sms_sent_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14,
+         $15::timestamp, $16, $17, $18, $19, $20::timestamp
+       )`,
+      [
+        data.id, data.client_name, data.client_email, data.client_phone, data.service_name,
+        data.appointment_date, data.appointment_time, data.payment_type, data.service_price,
+        data.payment_status, data.duration, data.status, data.stripe_payment_intent_id, data.user_id,
+        data.created_at, data.paid_amount, data.completion_payment_method, data.appointment_notes,
+        data.confirmation_sms_enabled, data.reminder_sms_sent_at
+      ]
+    );
+    await lock.client.query('DELETE FROM deleted_appointments WHERE appointment_id = $1', [id]);
+    await lock.client.query(
+      `SELECT setval(
+         pg_get_serial_sequence('appointments', 'id'),
+         GREATEST((SELECT COALESCE(MAX(id), 1) FROM appointments), 1),
+         TRUE
+       )`
+    );
+    await lock.release();
+    lock = null;
+    res.json({ success: true });
+  } catch (err) {
+    if (lock) {
+      await lock.client.query('ROLLBACK').catch(() => {});
+      lock.client.release();
+      lock = null;
+    }
+    console.error(`Appointment restore failed for appointment ${id}:`, err);
+    res.status(500).json({ error: err.message });
+  } finally {
+    if (lock) await lock.release().catch(() => {});
+  }
 });
 
 app.get('/api/products', async (req, res) => {
